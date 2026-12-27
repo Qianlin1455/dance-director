@@ -1,0 +1,37 @@
+{
+  "size": [960, 540],
+  "start": 0,
+  "duration": 12,
+  "fps": "source_pts",
+  "keys": [
+    [0, 1, 480, 540],
+    [1.14, 1, 480, 540],
+    [2.04, 1.72, 465, 483],
+    [2.5, 1.77, 463, 480],
+    [2.88, 1.77, 463, 480],
+    [3.77, 1, 480, 540],
+    [4.24, 1, 480, 540],
+    [5.16, 1.86, 696, 467],
+    [5.79, 1.86, 696, 467],
+    [6.31, 1, 480, 540],
+    [6.37, 1, 480, 540],
+    [6.98, 1.842, 265, 469],
+    [7.73, 1.842, 265, 469],
+    [8.41, 1, 480, 540],
+    [10.25, 1, 480, 540],
+    [11.5, 1.155, 480, 518],
+    [12, 1.155, 480, 518]
+  ],
+  "checks": [
+    {"label": "Opening fan", "t": 0, "until": 1.12, "rect": [9, 186, 943, 427]},
+    {"label": "Solo, from the step to the held hand", "t": 1.12, "until": 3.72, "rect": [339, 186, 589, 460]},
+    {"label": "Reset in one line", "t": 3.72, "until": 4.32, "rect": [5, 186, 955, 428]},
+    {"label": "Right pair greeting", "t": 4.32, "until": 6.21, "rect": [454, 186, 912, 449]},
+    {"label": "Pass through the full group", "t": 6.21, "until": 6.42, "rect": [66, 197, 899, 441]},
+    {"label": "Left pair answer", "t": 6.42, "until": 8.36, "rect": [37, 185, 488, 449]},
+    {"label": "Reconnect before the group dips", "t": 8.36, "until": 8.8, "rect": [5, 188, 935, 434]},
+    {"label": "Kick and shared downbeat", "t": 8.8, "until": 10.3, "rect": [8, 187, 948, 445]},
+    {"label": "Gather into the V", "t": 10.3, "until": 11.3, "rect": [94, 171, 849, 460]},
+    {"label": "Final reach", "t": 11.3, "until": 12, "rect": [148, 169, 815, 460]}
+  ]
+}

@@ -1,0 +1,4 @@
+# Preserve the release checksums across Git working tree settings.
+* -text
+*.mp4 binary
+*.webp binary

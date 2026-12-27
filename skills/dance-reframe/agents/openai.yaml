@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dance Director · 群舞运镜"
+  short_description: "结合音乐和编舞安排整曲起伏、人物交接与齐舞全景，支持整片和短段"
+  default_prompt: "请用 $dance-reframe 剪这支群舞，顺着音乐和队形突出最有表现力的瞬间，个人保全身，独立比较关键镜头，保留原声并复核成片。"

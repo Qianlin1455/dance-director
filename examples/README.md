@@ -29,6 +29,22 @@ Try delaying the push toward the right pair by changing the key at 5.16 seconds 
 
 在 [plan.json](plan.json) 的副本里把 5.16 秒这个键移到 5.45 秒，预检后再比较两版。接触的双手还能一眼看见吗？保留 examples 里的原版，修改原文件会改变校验值。
 
+<a id="roll"></a>
+## Compare the knee lift · 提膝时要不要转动画面
+
+Run from the release root after setup. [roll.json](roll.json) changes only the angle. Both takes follow the same zoom and pan in [plan.json](plan.json).
+
+在发布包根目录完成 setup 后运行。[候选文件](roll.json)只改角度，推近和横移沿用[原计划](plan.json)。
+
+```text
+python director.py audition check examples/source.mp4 examples/plan.json examples/roll.json work/lift
+python director.py audition build examples/source.mp4 examples/plan.json examples/roll.json work/lift
+```
+
+Play both clips in `work/lift/blind/01/` before checking the stills. Which take makes the knee lift feel sharper? Can you still read the supporting foot as the dancer settles? Labels are randomized. One take stays level. The other briefly turns against the lift, reaches 4° clockwise at 2 seconds and settles by 2.417 seconds. The built-in `demo` still uses the level plan.
+
+先看 `work/lift/blind/01/` 里的两支匿名短片，再对照同刻图。哪一版提膝更有力？落脚时能否看清支撑脚？代号随机分配。一版保持水平，另一版先轻微反向预备，第 2 秒顺时针转到 4°，到 2.417 秒回平。内置 `demo` 仍使用水平方案。
+
 <a id="short"></a>
 ## Preview a short excerpt · 试剪一小段
 

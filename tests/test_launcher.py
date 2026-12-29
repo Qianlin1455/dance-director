@@ -78,6 +78,29 @@ class Launcher(unittest.TestCase):
                 director.install(update=True)
             self.assertEqual((target/'extra.txt').read_bytes(), b'my file')
 
+    def test_unmodified_legacy_copy_without_receipt(self):
+        source = self.path / 'source/dance-reframe'
+        (source / 'scripts').mkdir(parents=True)
+        (source / 'scripts/full.py').write_bytes(b'example')
+        (source / 'SKILL.md').write_bytes(b'new')
+        target = self.path / '.agents/skills' / source.name
+        target.mkdir(parents=True)
+        (target / 'SKILL.md').write_bytes(b'old')
+        old = director.fingerprint(director.skill_files(target))
+        with (patch.object(director, 'ROOT', self.path),
+              patch.object(director, 'SKILL', source),
+              patch.object(director, 'PREVIOUS_SKILLS', {old}),
+              patch.object(director, 'managed'), contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(director.skill_state()[-1], 'update available')
+            (target / 'SKILL.md').write_bytes(b'changed')
+            with self.assertRaisesRegex(SystemExit, 'Nothing overwritten'):
+                director.install(update=True)
+            (target / 'SKILL.md').write_bytes(b'old')
+            director.install(update=True)
+            director.status()
+            saved, = (self.path / '.agents').glob('dance-reframe-backup-*')
+            self.assertEqual((saved / 'SKILL.md').read_bytes(), b'old')
+
     def test_unknown_receipt_is_preserved(self):
         record = self.path/'.agents/dance-director-install.json'
         record.parent.mkdir()

@@ -20,6 +20,8 @@ import cv2
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 
+import roll
+
 
 from media_input import classify, metadata, probe
 
@@ -52,6 +54,11 @@ def trajectory(plan, v, pts):
     if (plan['size'] != [w, h] or plan['fps'] != 'source_pts' or plan['start'] != 0
             or not math.isclose(plan['duration'], seconds, rel_tol=0, abs_tol=1e-9)):
         raise ValueError(f'Need size [{w}, {h}], fps source_pts, start 0, duration {seconds}')
+    roll.aspect(plan, v)
+    if 'roll' in plan:
+        from review import evaluate
+        boxes = evaluate(plan, pts / hz)
+        return (boxes[:, 2] - boxes[:, 0]) / w, boxes
     keys = np.array(plan['keys'], dtype=float)
     if (keys.ndim != 2 or keys.shape[1] != 4 or len(keys) < 2 or not np.isfinite(keys).all()
             or keys[0, 0] != 0 or abs(keys[-1, 0] - seconds) > 1e-9
@@ -70,13 +77,17 @@ def trajectory(plan, v, pts):
     return scale, boxes
 
 
-def crop(frame, scale, x, y):
+def crop(frame, scale, x, y, angle=0., sar=1.):
     result = av.VideoFrame(frame.width, frame.height, 'yuv420p')
     for src, dst, d in zip(frame.planes, result.planes, (1, 2, 2)):
         data = np.frombuffer(src, np.uint8).reshape(src.height, src.line_size)[:, :src.width]
         out = np.frombuffer(dst, np.uint8).reshape(dst.height, dst.line_size)[:, :dst.width]
         offset = (scale - 1) / 2
-        matrix = np.array([[scale, 0, x/d + offset], [0, scale, y/d + offset]])
+        if angle:
+            box = [x/d, y/d, x/d+scale*dst.width, y/d+scale*dst.height]
+            matrix = roll.inverse(box, dst.width, dst.height, angle, float(sar))
+        else:
+            matrix = np.array([[scale, 0, x/d + offset], [0, scale, y/d + offset]])
         cv2.warpAffine(data, matrix, (dst.width, dst.height), dst=out,
                        flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
     return result
@@ -156,6 +167,7 @@ def render(src, plan, dest):
     scale, boxes = trajectory(config, v, pts)
     clock = Fraction(v['time_base'])
     hz = clock.denominator
+    angles = roll.degrees(config, pts / hz)
     if config.get('checks'):
         from review import protect
         protect(config, pts / hz, boxes, pts / hz)
@@ -190,15 +202,17 @@ def render(src, plan, dest):
                     out.mux(packet)
 
             writer = csv.writer(fh)
-            writer.writerow(['frame', f'pts_{hz}', 'time', 'zoom', 'left', 'top', 'right', 'bottom'])
+            writer.writerow(['frame', f'pts_{hz}', 'time', 'zoom', 'left', 'top', 'right', 'bottom']
+                            + (['roll_cw_deg'] if config.get('roll') else []))
             for i, (frame, t) in enumerate(zip(inp.decode(video=0), pts, strict=True)):
                 if (frame.pts != t or frame.time_base != clock or frame.format.name != 'yuv420p'
                         or frame.width != ctx.width or frame.height != ctx.height or frame.is_corrupt):
                     raise ValueError(f'Source timing, format or decode error at frame {i}')
-                result = crop(frame, scale[i], *boxes[i, :2])
+                result = crop(frame, scale[i], *boxes[i, :2], angles[i], sar)
                 result.pts, result.duration, result.time_base = int(t), int(durations[i]), clock
                 emit(result)
-                writer.writerow([i, t, round(t/hz, 7), round(1/scale[i], 7), *boxes[i].round(4)])
+                writer.writerow([i, t, round(t/hz, 7), round(1/scale[i], 7), *boxes[i].round(4)]
+                                + ([round(float(angles[i]), 7)] if config.get('roll') else []))
                 if i % 1000 == 0:
                     print(f'{i}/{len(pts)}', flush=True)
             emit(None)

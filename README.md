@@ -1,6 +1,6 @@
 # Dance Director
 
-[简体中文](README.zh-CN.md) · **0.1.0-beta.4** · Codex skill `$dance-reframe`
+[简体中文](README.zh-CN.md) · **0.1.0-beta.5** · Codex skill `$dance-reframe`
 
 Turn a single wide shot of a group dance into a directed performance. A solo needs room for the landing. A gesture passed along a line needs both ends of the line. The camera can hold still while the choreography does the work.
 
@@ -10,13 +10,19 @@ Turn a single wide shot of a group dance into a directed performance. A solo nee
 
 The five dancers, stage and motion were created for this example. The AAC track is silent. The example demonstrates framing and timing. It cannot demonstrate musical judgment.
 
+## What's new in beta.5
+
+- **Follow the action.** A director's cut can let background dancers leave the frame. Keep the lead's gestures and landing in view. Open up when the formation or a handoff carries the phrase. A full-group practice edit still prioritizes every dancer.
+- **Time a camera roll.** Compare a level take with a rotation that follows a knee lift, then returns to level. The tools check the rotated corners and marked actions at the source pixel aspect ratio. [Try the same shot both ways](examples/README.md#roll).
+- **Check the transition.** Two takes can start and end together but frame different gestures in between. Inspect the [middle of a move](skills/dance-reframe/references/compare.md#via) and the [next dancer's entrance](skills/dance-reframe/references/compare.md#handoff) before choosing.
+
 ## What makes the decisions?
 
 The editor or an agent using the skill listens to the source, studies the formation and chooses the subject of each phrase. Local Python tools interpolate the crop, check marked gestures, make anonymous comparisons and render at the original presentation timestamps. They don't automatically identify a lead dancer or interpret the song. Digital zoom trades source detail for emphasis.
 
 ## First cut
 
-Unpack the **whole release ZIP** into a new folder. Run the commands there. You need 64-bit [CPython](https://www.python.org/downloads/) 3.11–3.13 with venv and pip, plus [FFmpeg and ffprobe](https://ffmpeg.org/download.html) on PATH. Use a current build with libx264. HDR preparation also uses [zscale and tonemap](https://ffmpeg.org/ffmpeg-filters.html#tonemap-1). No GPU is required. Windows x64 with Python 3.12 is the tested configuration. macOS and Linux remain unverified. Substitute `python3` where needed.
+Unpack the **whole release ZIP** into a new folder. Run these commands in the extracted folder containing `director.py` and `requirements.txt`. You need 64-bit [CPython](https://www.python.org/downloads/) 3.11–3.13 with venv and pip, plus [FFmpeg and ffprobe](https://ffmpeg.org/download.html) on PATH. Use a current build with libx264. HDR preparation also uses [zscale and tonemap](https://ffmpeg.org/ffmpeg-filters.html#tonemap-1). No GPU is required. Windows x64 with Python 3.12 is the tested configuration. macOS and Linux remain unverified. Substitute `python3` where needed.
 
 ```text
 python director.py verify
@@ -46,7 +52,7 @@ The detailed directing notes and the skill prompt are in Chinese. Keep personal 
 Run `python director.py --version` for the launcher version. Run `python director.py status` to compare the CLI source with the installed project skill. It exits with 0 for a match and 1 for a missing or different copy. The CLI works without an installed project skill.
 
 - Prefer a fresh folder for a new release. Verify it, run setup and install again. Keep your previous folder, footage, ballots and plans.
-- After updating the source in an existing checkout, run setup and status. Use `python director.py install --update` to back up and replace a known, unmodified project copy, including stock beta.3. The backup stays under .agents outside the active skills directory. For local edits or an unknown version, compare with a fresh install and keep your changes. Check status and reopen the project.
+- After updating the source in an existing checkout, run setup and status. Use `python director.py install --update` to back up and replace a known, unmodified project copy, including stock beta.3 and beta.4. The backup stays under .agents outside the active skills directory. For local edits or an unknown version, compare with a fresh install and keep your changes. Check status and reopen the project.
 - For retakes, keep the original ballot template and each row’s review_id. Use `python director.py audition carry run votes.json run2 draft.json` to translate equivalent choices into the new labels. Review blank groups again. Copy each new decision with its review_id. Older unbound ballots require a fresh build and vote. Follow the [two-group example](examples/README.md#retakes) to build a ballot, revise one shot and merge the results.
 - [Short previews](examples/README.md#short) check both decoded files, frame timing and shared audio packets before writing verification.json. Check the framing visually. Matching timestamps alone cannot establish which shot was rendered.
 

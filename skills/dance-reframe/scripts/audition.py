@@ -13,6 +13,7 @@ import numpy as np
 import compare
 import full
 import review
+import roll
 
 
 def read(p):
@@ -42,6 +43,12 @@ def validate(plan, video, pts):
     ts = pts / Fraction(video['time_base']).denominator
     review.protect(plan, ts, boxes, pts)
     return boxes
+
+
+def checked_path(plan, video, pts):
+    boxes = validate(plan, video, pts)
+    ts = pts / Fraction(video['time_base']).denominator
+    return roll.signature(plan, ts, boxes)
 
 
 def framing(key, size):
@@ -114,20 +121,70 @@ def handoff_report(mark, plans, ts, at, window):
     rows, paths = [], []
     for plan in plans:
         boxes = review.evaluate(plan, times)
-        paths.append(boxes)
+        paths.append(roll.signature(plan, times, boxes))
         left, top, right, bottom = boxes[0]
-        x,y,r,b = h['focus']
-        gap = margins(boxes[first-at:], h['rect'])
+        degrees, sar = roll.degrees(plan, times), roll.aspect(plan)
+        x,y,r,b = roll.projected(h['focus'], boxes[:1], degrees[:1], sar)[0]
+        next_boxes = boxes[first-at:]
+        shown = roll.projected(h['rect'], next_boxes, degrees[first-at:], sar)
+        gap = margins(next_boxes, shown)
         bad = np.flatnonzero(gap.min(axis=1) < -1e-5)
         rates = np.diff(np.log(boxes[:,2]-boxes[:,0]))/np.diff(times)
         rows.append(dict(focus_height=float((b-y)/(bottom-top)),
                          focus_x=float(((x+r)/2-left)/(right-left)),
-                         focus_margin=margins(boxes[0],h['focus']).tolist(),
+                         focus_margin=margins(boxes[0],[x,y,r,b]).tolist(),
                          next_margin=gap.min(axis=0).tolist(), missed=len(bad),
                          first_miss=float(ts[first+bad[0]]) if len(bad) else None,
                          peak_out=float(max(0,rates.max()))))
     differs = any(not np.allclose(v, paths[0], atol=1e-6, rtol=0) for v in paths[1:])
     return dict(frames=[first,last],checked=last-first+1,options=rows), differs
+
+
+def via_report(mark, plans, ts, begin, at, window):
+    """Compare optional action areas strictly between the two displayed endpoints."""
+    areas = mark['via']
+    require(isinstance(areas, list) and areas and begin < at
+            and all(type(mark.get(k)) in (int, float) for k in ('from', 't'))
+            and window[0] <= ts[begin] and ts[at] < window[1],
+            'via needs a nonempty list and two distinct endpoints in the review window')
+    reports, picks = [], set()
+    for area in areas:
+        require(isinstance(area, dict) and set(area) in (
+            {'label', 't', 'rect'}, {'label', 't', 'until', 'rect'})
+            and isinstance(area['label'], str) and area['label'].strip(),
+            'Expected via label, t, rect and optional until')
+        start = area['t']
+        stop = area.get('until', start)
+        rect = area['rect']
+        require(isinstance(rect, list) and len(rect) == 4 and all(
+            type(x) in (int, float) and np.isfinite(x) for x in [start, stop, *rect]),
+            'Invalid via time or rectangle')
+        require(mark['from'] < start < mark['t'] and stop <= mark['t'],
+                'via must lie between from and t')
+        if 'until' in area:
+            require(start < stop, 'Empty via interval')
+            first, end = map(int, np.searchsorted(ts, [start, stop]))
+        else:
+            first = review.sample(ts, start, plans[0]['duration'])
+            end = first + 1
+        require(begin < first < end <= at, 'via needs interior display frames')
+        times = ts[first:end]
+        paths = [review.evaluate(p, times) for p in plans]
+        rows = []
+        for p, boxes in zip(plans, paths):
+            row, = review.examine(dict(p, checks=[area]), times, boxes, times)
+            row['frame'] += first
+            rows.append(row)
+            picks.add(row['frame'])
+        footprints = [roll.signature(p, times, b) for p, b in zip(plans, paths)]
+        spread = np.ptp(footprints, axis=0).max(axis=1)
+        peak = int(np.argmax(spread))
+        picks.update((first, first+peak, end-1))
+        reports.append(dict(label=area['label'], frames=[first, end-1], checked=end-first,
+                            distinct_frames=int((spread > 1e-6).sum()),
+                            peak_t=float(times[peak]), max_edge_delta_px=float(spread[peak]),
+                            options=rows))
+    return reports, sorted(picks)
 
 
 def beat_report(base, groups, ts):
@@ -144,16 +201,26 @@ def beat_report(base, groups, ts):
         name,g = match[0]
         require(a >= g['window'][0], 'Beat start precedes review footage')
         rows = []
+        signatures = []
         for p in g['plans']:
-            boxes = review.evaluate(p, ts[[begin,at]])
+            times = ts[[begin,at]]
+            boxes = review.evaluate(p, times)
+            signatures.append(roll.signature(p, times, boxes))
             widths = boxes[:,2]-boxes[:,0]
             center = (boxes[:,0]+boxes[:,2])/2
             rows.append(dict(zoom=(base['size'][0]/widths).tolist(), center=center.tolist(),
                              relative_scale=float(widths[0]/widths[1]),
                              rects=boxes.tolist()))
+            if p.get('roll'):
+                rows[-1]['roll_cw_deg'] = roll.degrees(p, times).tolist()
         record = dict(group=name, mark=mark, frames=[begin,at], options=rows)
-        differs = any(not np.allclose(x['rects'],rows[0]['rects'],atol=1e-6,rtol=0)
-                      for x in rows[1:])
+        differs = any(not np.allclose(x, signatures[0], atol=1e-6, rtol=0)
+                      for x in signatures[1:])
+        if 'via' in mark:
+            info, picks = via_report(mark, g['plans'], ts, begin, at, g['window'])
+            record['via'] = info
+            record['frames'].extend(picks)
+            differs = differs or any(x['distinct_frames'] for x in info)
         if 'handoff' in mark:
             info, changed = handoff_report(mark, g['plans'], ts, at, g['window'])
             record['handoff'] = info
@@ -166,7 +233,7 @@ def beat_report(base, groups, ts):
 
 def alternatives(base, groups, video, pts):
     """Use base anchors, including a neighbouring key either side for PCHIP slopes."""
-    b = validate(base, video, pts)
+    b = checked_path(base, video, pts)
     times = [r[0] for r in base['keys']]
     ts = pts / Fraction(video['time_base']).denominator
     require(groups, 'No comparison windows')
@@ -183,7 +250,8 @@ def alternatives(base, groups, video, pts):
         require(1 <= len(g['alternatives']) <= 25, f'{name}: supply 1–25 alternatives')
         paths, options = [b], [base]
         for n, opt in enumerate(g['alternatives'], 1):
-            keys = shot_keys(opt['keys'], base['size'])
+            keys = (base['keys'][i+1:j] if 'roll' in opt and 'keys' not in opt
+                    else shot_keys(opt['keys'], base['size']))
             opening = bool(i == 0 and keys and keys[0][0] == 0)
             require(all(start < k[0] < stop for k in keys[int(opening):]),
                     f'{name}/{n}: replace only interior keys or the opening at zero')
@@ -193,7 +261,9 @@ def alternatives(base, groups, video, pts):
             p = dict(base, keys=base['keys'][:i+1-int(opening)]+keys+base['keys'][j:],
                      checks=base.get('checks', []) + marks)
             try:
-                box = validate(p, video, pts)
+                if 'roll' in opt:
+                    p['roll'] = roll.replace(base, g['span'], opt['roll'])
+                box = checked_path(p, video, pts)
             except ValueError as exc:
                 raise ValueError(f'{name}/{n}: {exc}') from exc
             require(np.allclose(b[~mask], box[~mask], atol=1e-6, rtol=0), 'Unshown change')
@@ -208,7 +278,8 @@ def alternatives(base, groups, video, pts):
             # Compare peers at the same PTS, never the motion within one take.
             first,last = item['handoff']['frames']
             samples = ts[first:last+1]
-            crops = np.stack([review.evaluate(p, samples) for p in group['plans']])
+            crops = np.stack([roll.signature(p, samples, review.evaluate(p, samples))
+                              for p in group['plans']])
             spread = np.ptp(crops, axis=0).max(axis=1)
             item['next_comparison'] = dict(max_edge_delta_px=float(spread.max()),
                                            distinct_frames=int((spread > 1e-6).sum()))
@@ -305,6 +376,11 @@ def build(src, basefile, groupfile, dest, dry=False):
               f"[{start:g}, {stop:g}) s. Review transitions in the merged cut.")
     for name,g in groups.items():
         for beat in g.get('beats', []):
+            for area in beat.get('via', []):
+                print(f"{name} @{beat['mark']['t']}: via {area['label']} differs on "
+                      f"{area['distinct_frames']}/{area['checked']} frames, "
+                      f"max crop edge delta {area['max_edge_delta_px']:.3f} source px "
+                      f"at {area['peak_t']:.4f}s")
             if 'next_comparison' in beat:
                 comp = beat['next_comparison']
                 print(f"{name} @{beat['mark']['t']}: next action differs on "
@@ -436,7 +512,8 @@ def merge(src, dest, ballot, output):
     v, _, pts, _, _ = full.inspect(src)
     ts = pts / Fraction(v['time_base']).denominator
     base = read(private/'base.json')
-    expected = validate(base, v, pts).copy()
+    expected = checked_path(base, v, pts).copy()
+    moves = base.get('roll', [])
     keys = base['keys'][:]
     checks = base.get('checks', [])[:]
     for name, g in groups.items():
@@ -449,9 +526,14 @@ def merge(src, dest, ballot, output):
         checks.extend(p.get('checks', [])[len(base.get('checks', [])):])
         a,b = g['window']
         mask = (ts >= a) & (ts < b)
-        expected[mask] = validate(p, v, pts)[mask]
+        expected[mask] = checked_path(p, v, pts)[mask]
+        if p.get('roll', []) != base.get('roll', []):
+            selected = [m for m in p.get('roll', []) if start <= m[0][0] and m[-1][0] <= stop]
+            moves = roll.replace(dict(base, roll=moves), g['span'], selected)
     chosen = dict(base, keys=keys, checks=checks)
-    actual = validate(chosen, v, pts)
+    if moves or 'roll' in base:
+        chosen['roll'] = moves
+    actual = checked_path(chosen, v, pts)
     require(np.allclose(expected, actual, rtol=0, atol=1e-6), 'Merged trajectory differs from review')
     save(output, chosen)
     print(f'{len(groups)} winners, {len(pts)} frames matched; manual playback still required.')

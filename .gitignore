@@ -31,6 +31,7 @@ Thumbs.db
 !examples/choices.json
 !examples/retake.json
 !examples/short.json
+!examples/roll.json
 !examples/preview.webp
 *.mov
 *.MOV

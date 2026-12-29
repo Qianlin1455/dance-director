@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import roll
 from review import clock, evaluate, require, sample
 
 
@@ -37,6 +38,8 @@ def summarize(rows, tolerance):
     raw = np.diff(x) * scale
     pan = -np.diff(center) * scale
     zoom = np.diff(inv) * ((x - center)[1:] + (x - center)[:-1]) / 2
+    # Compare with the same crop held level. Include vertical motion and SAR in its offset.
+    offsets = [r.get('roll_offset_x', 0.) for r in rows]
     src = [r['source_fraction'] for r in rows]
     screen = [r['screen_fraction'] for r in rows]
     pivots = turns(screen, tolerance)
@@ -47,6 +50,8 @@ def summarize(rows, tolerance):
         legs.append(dict(start=rows[a]['actual_t'], end=rows[b]['actual_t'],
                          screen=screen[b]-screen[a], source_at_crop_scale=float(raw[a:b].sum()),
                          pan=float(pan[a:b].sum()), zoom=float(zoom[a:b].sum())))
+        if 'roll_offset_x' in rows[a]:
+            legs[-1]['roll'] = offsets[b]-offsets[a]
     return dict(points=rows, enough_for_turn=len(rows) >= 3,
                 source_turns=[rows[i]['actual_t'] for i in turns(src, tolerance)],
                 screen_turns=[rows[i]['actual_t'] for i in pivots],
@@ -58,13 +63,18 @@ def analyze(p, marks, ts, pts, boxes):
     require(math.isfinite(gap) and gap > 0 and 0 < tolerance <= 1,
             'Set max_gap in seconds and tolerance in fractions of a frame width')
     require(marks['segments'], 'No marked segments')
-    width = p['size'][0]
+    width, height = p['size']
+    angles, sar = roll.degrees(p, ts), roll.aspect(p)
     output = []
     for segment in marks['segments']:
         rows, runs, breaks = [], [], []
         previous = -1
         require(segment['label'] and segment['points'], 'Empty segment or missing label')
-        for t, x in segment['points']:
+        for point in segment['points']:
+            require(isinstance(point, list) and len(point) in (2, 3),
+                    'Expected [time, x] or [time, x, y]')
+            t, x = point[:2]
+            y = point[2] if len(point) == 3 else None
             i = sample(ts, t, p['duration'])
             require(i > previous, 'Each segment must follow strictly increasing, distinct frames')
             previous = i
@@ -75,12 +85,25 @@ def analyze(p, marks, ts, pts, boxes):
                     rows = []
             if x is None:
                 continue
-            require(0 <= x <= width, 'Expected source x within encoded width')
-            left, _, right, _ = boxes[i]
+            require(type(x) in (int, float) and 0 <= x <= width, 'Expected x within encoded width')
+            require(y is None or (type(y) in (int, float) and 0 <= y <= height),
+                    'Expected y within encoded height')
+            require(not angles[i] or y is not None, 'Rotating view needs [time, x, y]')
+            left, top, right, bottom = boxes[i]
             rows.append(dict(t=t, actual_t=float(ts[i]), source_pts=float(pts[i]), x=x,
                              source_fraction=x/width, center_px=float((left+right)/2),
                              width_px=float(right-left), screen_fraction=float((x-left)/(right-left)),
                              outside_x=bool(x < left or x > right)))
+            if p.get('roll'):
+                rows[-1].update(roll_cw_deg=float(angles[i]), roll_offset_x=0.)
+            if y is not None:
+                xx, yy = roll.rotate(np.array([[x, y]]), boxes[i:i+1], angles[i:i+1], sar)[0, 0]
+                rows[-1].update(y=y, screen_fraction=float((xx-left)/(right-left)),
+                                screen_y=float((yy-top)/(bottom-top)),
+                                outside_x=bool(xx < left or xx > right),
+                                outside_y=bool(yy < top or yy > bottom))
+                if p.get('roll'):
+                    rows[-1]['roll_offset_x'] = float((xx-x)/(right-left))
         if rows:
             runs.append(summarize(rows, tolerance))
         output.append(dict(label=segment['label'], breaks=breaks, runs=runs))

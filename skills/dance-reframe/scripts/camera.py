@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import roll
 from review import clock, evaluate, require
 
 
@@ -127,8 +128,11 @@ def main():
         boxes = evaluate(p, ts)
         i, j = np.searchsorted(ts, c['window'])
         require(j-i >= 2, 'Need two frames inside window')
-        rows = trace(args.source, c, ts[i:j], pts[i:j], boxes[i:j], offset+i, p['size'])
-        report = summarize(rows, c['at'])
+        if np.any(roll.degrees(p, ts[i:j])):
+            report = dict(status='manual_review', reason='Rotating view needs x and y anchors')
+        else:
+            rows = trace(args.source, c, ts[i:j], pts[i:j], boxes[i:j], offset+i, p['size'])
+            report = summarize(rows, c['at'])
     report.update(frames=len(rows), reference=c)
     args.output.mkdir(parents=True, exist_ok=False)
     if rows:
@@ -145,4 +149,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-

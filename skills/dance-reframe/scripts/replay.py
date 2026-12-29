@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 import review
+import roll
 from review import require
 
 
@@ -21,11 +22,11 @@ def spans(mask, times, ends):
             for i, j in bounds]
 
 
-def describe(box, ref, times, ends, size, native, target):
+def describe(box, ref, times, ends, size, native, target, *, corners=None):
     """Show trade-offs without scoring movement or rejecting a soft close shot."""
     dims = (box[:, 2:] - box[:, :2]) * (np.asarray(native) / size)
     widths = dims[:, 0]
-    delta = abs(box - ref).max(axis=1)
+    delta = abs(box - ref).max(axis=1) if corners is None else abs(corners).max(axis=1)
     largest, tight = int(delta.argmax()), int(widths.argmin())
     rates = np.diff(np.log(widths)) / np.diff(times)
 
@@ -83,7 +84,7 @@ def take(path, points):
                 raise ValueError("Source ended before proof frame")
 
 
-def proof(source, cut, paths, which, times, pts, folder):
+def proof(source, cut, paths, which, times, pts, folder, plans=None):
     """Keep the source and decoded delivery separate from the simulated crops."""
     size, _, sar = media_info(source)
     w = 448
@@ -102,7 +103,8 @@ def proof(source, cut, paths, which, times, pts, folder):
         cells = [cell(src, f"SRC   {pts[i]:.4f}s")]
         for j, path in enumerate(paths, 1):
             x, y, r, b = path[i]
-            matrix = np.array([[(r-x)/w, 0., x], [0., (b-y)/h, y]])
+            angle = roll.degrees(plans[j-1], times[i:i+1])[0] if plans else 0.
+            matrix = roll.inverse(path[i], w, h, angle, float(sar))
             crop = cv2.warpAffine(src, matrix, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
             cells.append(cell(crop, f"PLAN {j}   {times[i]:.4f}s   {size[0]/(r-x):.2f}x"))
         if cut:
@@ -123,13 +125,16 @@ def replay(source, folder, plans, *, watch=None, native=None, target=None, windo
         all(p[k] == first[k] for k in ("size", "fps", "start", "duration")) for p in data),
         "Use the same source_pts clock, origin, duration and plan coordinates")
     ts, pts, _ = review.clock(source, first)
+    for p in data[1:]:
+        if 'roll' in p or 'pixel_aspect' in p:
+            roll.aspect(p, {'sample_aspect_ratio': str(media_info(source)[2])})
     native = native or size
     require(min(native) > 0 and native[0]*size[1] == native[1]*size[0],
             "Native size must be proportional to the uncropped planning image")
     if cut:
         cut_size, cut_end, cut_sar = media_info(cut)
         _, source_end, source_sar = media_info(source)
-        _, ct, _ = review.clock(cut, dict(first, size=cut_size))
+        _, ct, _ = review.clock(cut, dict(first, size=cut_size, roll=[], pixel_aspect=str(cut_sar)))
         require(source_end == cut_end and len(ct) == len(pts)
                 and np.allclose(ct, pts, atol=1e-9, rtol=0), "Different video clocks or endpoints")
         require(cut_size[0]*cut_sar*size[1] == size[0]*source_sar*cut_size[1],
@@ -151,23 +156,27 @@ def replay(source, folder, plans, *, watch=None, native=None, target=None, windo
     which = sorted(set(review.sample(times, t, duration) for t in at or ()))
     paths = [review.evaluate(p, ts)[ids] for p in data]
     rows = []
-    for path, box in zip(plans, paths, strict=True):
-        row = describe(box, paths[0], times, ends, size, native, target)
+    initial = roll.signature(first, times, paths[0])
+    for path, plan, box in zip(plans, data, paths, strict=True):
+        corners = roll.signature(plan, times, box)
+        row = describe(box, paths[0], times, ends, size, native, target, corners=corners-initial)
         row.update(plan=str(path), observations=review.examine(
-            dict(first, checks=marks), times, box, pts[ids], [start, end]))
+            dict(plan, checks=marks), times, box, pts[ids], [start, end]))
         row["framing"] = []
         for i in which:
             l, top, r, bottom = box[i]
             row["framing"].append(dict(t=float(times[i]), zoom=float(size[0]/(r-l)),
                 center=[float((l+r)/2), float((top+bottom)/2)],
                 relative_scale=float((paths[0][i,2]-paths[0][i,0])/(r-l))))
+            if plan.get('roll'):
+                row["framing"][-1]["roll_cw_deg"] = float(roll.degrees(plan, times[i:i+1])[0])
         rows.append(row)
     result = dict(source=str(source), cut=str(cut) if cut else None, window=[start, end],
                   size=size, native=native, target=target, frames=len(times), plans=rows,
                   proof_times=times[which].tolist(), proof_source_pts=pts[ids][which].tolist())
     folder.mkdir(parents=True, exist_ok=False)
     if which:
-        proof(source, cut, paths, which, times, pts[ids], folder)
+        proof(source, cut, paths, which, times, pts[ids], folder, data)
     (folder/"replay.json").write_text(json.dumps(result, indent=2, ensure_ascii=False,
                                                  allow_nan=False), encoding="utf-8")
     return result

@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 import review
+import roll
 from review import require
 
 
@@ -105,8 +106,15 @@ def cue_report(cue, ts, changes):
         n = int(np.argmax(abs(rates)))
         peaks.append(dict(t=float(ts[i+n+1]), rate=round(float(rates[n]), 6))
                      if moving(ds) else None)
-    return dict(cue=cue, issues=issues, directed_leg=active, peaks_zoom_pan_tilt=peaks,
-                landing_travel=np.abs(changes[k:end-1]).sum(axis=0).round(6).tolist())
+    result = dict(cue=cue, issues=issues, directed_leg=active, peaks_zoom_pan_tilt=peaks,
+                  landing_travel=np.abs(changes[k:end-1, :3]).sum(axis=0).round(6).tolist())
+    if changes.shape[1] > 3:
+        rates = changes[i:end-1, 3]/np.diff(ts[i:end])
+        n = int(np.argmax(abs(rates)))
+        result["peak_roll_cw_deg_per_s"] = (dict(t=float(ts[i+n+1]), rate=float(rates[n]))
+                                            if moving(rates) else None)
+        result["landing_roll_travel_deg"] = float(abs(changes[k:end-1, 3]).sum())
+    return result
 
 
 def audit(plan, score, ts, pts):
@@ -117,6 +125,8 @@ def audit(plan, score, ts, pts):
     zoom = plan["size"][0] / span[:, 0]
     delta = np.column_stack((np.diff(np.log(zoom)),
                              2*np.diff(center, axis=0)/(span[1:] + span[:-1])))
+    if plan.get("roll"):
+        delta = np.column_stack([delta, np.diff(roll.degrees(plan, ts))])
     durations = np.diff(np.r_[ts, plan["duration"]])
     require(np.all(durations > 0), "Non-positive frame duration")
     phrases, repeats = [], {}
@@ -138,6 +148,9 @@ def audit(plan, score, ts, pts):
                    stationary_s=round(float(intervals[still].sum()), 4),
                    travel=np.abs(steps).sum(axis=0).round(6).tolist(),
                    previous_same_zoom=bool(phrases and phrases[-1]["digital_zoom"] == pattern))
+        if plan.get("roll"):
+            row["roll_cw_deg_travel"] = row["travel"].pop()
+            row["roll"] = runs(steps[:, 3], "顺", "逆")
         if item.get("compare"):
             repeats.setdefault(item["compare"], []).append(
                 dict(start=start, zoom=pattern, pan=row["pan"], intent=item["intent"]))
@@ -169,6 +182,8 @@ def main():
         p = read(path)
         require(all(p.get(k) == first.get(k) for k in ("start", "duration", "size", "fps", "checks")),
                 "Compare the same source clock and the same protection checks")
+        if p != first and ("roll" in p or "pixel_aspect" in p):
+            review.clock(args.source, p)
         result = audit(p, score, ts, pts)
         result["plan"] = str(path)
         results.append(result)

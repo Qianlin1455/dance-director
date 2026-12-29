@@ -12,9 +12,12 @@ import tempfile
 import uuid
 import venv
 
-VERSION = '0.1.0-beta.4'
-# Recognize the last release, which did not write a project installation receipt.
-PREVIOUS_SKILL = 'd3c01c1a5b6960f80a9a45e5d6a2f6eb6f8e459f45dac7f8caf6798fd19af128'
+VERSION = '0.1.0-beta.5'
+# Support unchanged project copies even when the installation receipt is absent.
+PREVIOUS_SKILLS = {
+    'd3c01c1a5b6960f80a9a45e5d6a2f6eb6f8e459f45dac7f8caf6798fd19af128',  # beta.3
+    'ad5b03bcb98b70a8d2e719ae0297180d8aa53919305f401fb3cd65aec43ad476',  # beta.4
+}
 
 ROOT = Path(__file__).resolve().parent
 SKILL = ROOT / 'skills' / 'dance-reframe'
@@ -200,7 +203,7 @@ def skill_state():
         status = 'not installed'
     elif actual == expected:
         status = 'current'
-    elif current == PREVIOUS_SKILL or current == previous.get('sha256'):
+    elif current in PREVIOUS_SKILLS or current == previous.get('sha256'):
         status = 'update available'
     else:
         status = 'modified or unknown'

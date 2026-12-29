@@ -11,6 +11,8 @@ from media_input import SDR, TAG_NAMES
 from pathlib import Path
 import cv2
 import numpy as np
+
+import roll
 from scipy.interpolate import PchipInterpolator
 
 
@@ -91,6 +93,7 @@ def render(src, plan, dest):
     if len(actual)!=n or np.max(abs(actual-start-np.arange(n)/fps))>0.501/fps:
         raise ValueError('Source timing diverges by more than half a frame. Use a timestamp-aware workflow.')
     seek = 0 if not i else (pts[i]+pts[i-1])/2
+    roll.aspect(p, video)
     key = np.array(p['keys'],dtype=float)
     if key[0,0]!=0 or abs(key[-1,0]-duration)>1e-9 or min(key[:,1])<1:
         raise ValueError('Need first and final keys, zoom >= 1')
@@ -100,6 +103,12 @@ def render(src, plan, dest):
     boxes = np.column_stack((cx-w*scale/2,bottom-h*scale,cx+w*scale/2,bottom))
     if not np.isfinite(boxes).all() or boxes.min() < -1e-6 or (boxes-[w,h,w,h]).max()>1e-6:
         raise ValueError('Plan exceeds source edges')
+    angles = None
+    if 'roll' in p:
+        from review import evaluate
+        boxes = evaluate(p, np.arange(n)/fps)
+        if p['roll']:
+            angles = roll.degrees(p, np.arange(n)/fps)
     if p.get('checks'):
         from review import protect
         protect(p, np.arange(n)/fps, boxes, actual)
@@ -111,7 +120,7 @@ def render(src, plan, dest):
     with TemporaryDirectory(dir=dest) as staging:
         movie, ref, log, report = [Path(staging)/name for name in names]
         encode(src, movie, ref, log, start, duration, fps, n, w, h, seek, i, actual,
-               scale, boxes, audio)
+               scale, boxes, audio, angles)
         result = verify_pair(movie, ref, [w,h], n, fps, audio is not None)
         report.write_text(json.dumps(result, indent=2), encoding='utf-8')
         for path in (movie, ref, log, report):
@@ -121,7 +130,7 @@ def render(src, plan, dest):
 
 
 def encode(src, movie, ref, log, start, duration, fps, n, w, h, seek, i, actual,
-           scale, boxes, audio):
+           scale, boxes, audio, angles=None):
     rate = Fraction(str(fps)).limit_denominator(1_000_000)
     movie_hz = math.lcm(rate.numerator, int(audio['sample_rate']) if audio else 1)
     if movie_hz > 2147483647:
@@ -143,7 +152,8 @@ def encode(src, movie, ref, log, start, duration, fps, n, w, h, seek, i, actual,
     print('Frames:',n,'first index:',i,'max time error (ms):',max(abs(actual-start-np.arange(n)/fps))*1000,flush=True)
     with log.open('x',newline='',encoding='utf-8') as file, sp.Popen(dec_cmd,stdout=sp.PIPE) as dec, sp.Popen(enc_cmd,stdin=sp.PIPE) as encproc:
         table = csv.writer(file)
-        table.writerow(['frame','time','source_pts','zoom','left','top','right','bottom'])
+        table.writerow(['frame','time','source_pts','zoom','left','top','right','bottom']
+                       + (['roll_cw_deg'] if angles is not None else []))
         for j,(x,y,r,b) in enumerate(boxes):
             raw = dec.stdout.read(area*3//2)
             if len(raw)!=area*3//2:
@@ -151,11 +161,15 @@ def encode(src, movie, ref, log, start, duration, fps, n, w, h, seek, i, actual,
             s = scale[j]
             for offset,d in [(0,1),(area,2),(area+area//4,2)]:
                 plane = np.frombuffer(raw,np.uint8,area//(d*d),offset).reshape(h//d,w//d)
-                mat = np.array([[s,0,x/d+(s-1)/2],[0,s,y/d+(s-1)/2]])
+                if angles is not None and angles[j]:
+                    mat = roll.inverse(boxes[j]/d, w//d, h//d, angles[j])
+                else:
+                    mat = np.array([[s,0,x/d+(s-1)/2],[0,s,y/d+(s-1)/2]])
                 out = cv2.warpAffine(plane,mat,(w//d,h//d),flags=cv2.INTER_CUBIC|cv2.WARP_INVERSE_MAP,
                                      borderMode=cv2.BORDER_REPLICATE)
                 encproc.stdin.write(memoryview(out))
-            table.writerow([j,round(j/fps,7),actual[j],round(1/s,6),*boxes[j].round(4)])
+            table.writerow([j,round(j/fps,7),actual[j],round(1/s,6),*boxes[j].round(4)]
+                           + ([round(float(angles[j]), 7)] if angles is not None else []))
         encproc.stdin.close()
         if dec.wait() or encproc.wait():
             raise RuntimeError('Preview failed')

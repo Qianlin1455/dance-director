@@ -1,6 +1,6 @@
 # Dance Director · 群舞运镜
 
-[English](README.md) · **0.1.0-beta.4** · 在 Codex 中调用 `$dance-reframe`
+[English](README.md) · **0.1.0-beta.5** · 在 Codex 中调用 `$dance-reframe`
 
 用一条全景视频剪出有主次的舞台。领舞亮相时靠近，给落脚留空间。手势沿一排人传递时，先让观众看见两端。全队展开时，稳住画面也能把力量留给舞蹈。
 
@@ -10,13 +10,19 @@
 
 五位舞者、舞台和动作均为本示例原创。视频带有静音 AAC 音轨，便于复现构图、动作交接和导出过程。音乐理解需要另用有声素材评估。
 
+## Beta.5 更新
+
+- **跟着主角走。** 导演版选镜时，入画人数本身不加分。保住主角的手势和落脚，队形变化或两人交接成为看点时再打开。全员扒舞版仍优先看清每位成员。
+- **让倾转跟上动作。** 提膝时顺势转动，落脚时回平。脚本按原片像素比例检查旋转后的四角和动作标记。[用同一段试试水平与倾转](examples/README.md#roll)。
+- **看清交接过程。** 两案的起点和终点可以完全相同。选镜时还能查[途中谁的动作离开了画面](skills/dance-reframe/references/compare.md#via)，以及[下一位起手时镜头是否已到位](skills/dance-reframe/references/compare.md#handoff)。
+
 ## 谁来做导演
 
 剪辑者或使用 Skill 的智能体听原声、看原幅，决定每句话让观众跟谁、看哪一下。脚本按计划计算轨迹，检查标记过的手脚与路线，生成匿名对照并按原片时刻导出。单独运行脚本不会自动听歌、认人或选镜。数字推近会放大画面，也会放大原始素材的模糊和噪点。
 
 ## 先跑通第一条
 
-把**整个发布压缩包**解压到一个新目录，打开该目录运行以下命令。准备 64 位 [CPython](https://www.python.org/downloads/) 3.11 至 3.13（含 venv 和 pip），把 [FFmpeg 与 ffprobe](https://ffmpeg.org/download.html) 放入 PATH。推荐近期的 FFmpeg，需含 libx264。转换 HDR 另需 [zscale 和 tonemap](https://ffmpeg.org/ffmpeg-filters.html#tonemap-1)。不需要独立显卡。已在 Windows x64、Python 3.12 环境验证。尚未验证 macOS 和 Linux。系统使用 `python3` 时替换下方命令中的 `python`。
+把**整个发布压缩包**解压到一个新目录，进入同时包含 `director.py` 和 `requirements.txt` 的文件夹，再运行下列命令。准备 64 位 [CPython](https://www.python.org/downloads/) 3.11 至 3.13（含 venv 和 pip），把 [FFmpeg 与 ffprobe](https://ffmpeg.org/download.html) 放入 PATH。推荐近期的 FFmpeg，需含 libx264。转换 HDR 另需 [zscale 和 tonemap](https://ffmpeg.org/ffmpeg-filters.html#tonemap-1)。不需要独立显卡。已在 Windows x64、Python 3.12 环境验证。尚未验证 macOS 和 Linux。系统使用 `python3` 时替换下方命令中的 `python`。
 
 ```text
 python director.py verify
@@ -46,7 +52,7 @@ python director.py demo
 用 `python director.py --version` 查看启动器版本，`python director.py status` 比较命令行源码和当前项目的 Skill 副本。两者一致时退出码为 0，未安装或不同为 1。未安装时仍可单独使用命令行。
 
 - 推荐把新版本解压到新目录，再按前文核对、配置和安装。保留旧目录及自己的素材、票据和计划。
-- 已更新同一项目源码时，先运行 setup 和 status。`python director.py install --update` 只替换可识别且未改动的项目副本，包括原版 beta.3。旧副本保存在 .agents 下独立的备份目录。遇到本地修改或未知版本会停止，请在新目录对比，保留自己的修改。运行 status 确认一致，再重新打开项目。
+- 已更新同一项目源码时，先运行 setup 和 status。`python director.py install --update` 只替换可识别且未改动的项目副本，包括原版 beta.3 和 beta.4。旧副本保存在 .agents 下独立的备份目录。遇到本地修改或未知版本会停止，请在新目录对比，保留自己的修改。运行 status 确认一致，再重新打开项目。
 - 多案重做时，保留空表和带 review_id 的原票。[跨轮保留选择](skills/dance-reframe/references/compare.md#isolation)用 `python director.py audition carry run votes.json run2 draft.json`，只重评留空的组。不要照抄 A、B。beta.3 及更早的票没有标识，需要重新建包投票。 [两组镜头实操](examples/README.md#retakes)演示从建包到合并。
 - [短段预览](examples/README.md#short)会核对两版画面时刻、解码及音频包，并生成 verification.json。这份报告只确认技术一致性，仍需看片判断取景。
 

@@ -16,6 +16,7 @@ import numpy as np
 
 import full
 import review
+import roll
 
 
 FF = ['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-n']
@@ -36,12 +37,13 @@ def evaluate(plan, v, pts, window):
     a, b = np.searchsorted(seconds, [window[0], window[1] - 1e-10])
     review.require(i <= a and a + 2 <= b <= j, 'Need two or more frames per comparison')
     times = seconds[i:j] - start
+    roll.aspect(plan, v)
     boxes = review.evaluate(plan, times)
     review.protect(plan, times, boxes, seconds[i:j])
     return int(a), int(b), boxes[a-i:b-i]
 
 
-def encode(src, video, v, sar, ticks, boxes, options):
+def encode(src, video, v, sar, ticks, boxes, options, angles=None):
     """Seek to a preceding keyframe and preserve every selected presentation interval."""
     clock = Fraction(v['time_base'])
     durations = dict(zip((ticks[:-1] - ticks[0]).tolist(), np.diff(ticks).tolist()))
@@ -74,7 +76,8 @@ def encode(src, video, v, sar, ticks, boxes, options):
                            and (frame.width, frame.height) == (ctx.width, ctx.height),
                            'Source frame mismatch or decode failure')
             x, y, right, _ = boxes[index]
-            result = full.crop(frame, (right - x) / ctx.width, x, y)
+            angle = angles[index] if angles is not None else 0.
+            result = full.crop(frame, (right - x) / ctx.width, x, y, angle, sar)
             result.pts, result.time_base = int(frame.pts - ticks[0]), clock
             result.duration = durations[result.pts]
             emit(result)
@@ -117,14 +120,16 @@ def compare(src, dest, plans, window, reference=False):
         raw = path.read_bytes()
         plan = json.loads(raw.decode('utf-8-sig'))
         a, b, boxes = evaluate(plan, v, pts, window)
-        review.require(not any(np.allclose(boxes, old[0], atol=1e-6, rtol=0) for old in variants),
+        times = pts[a:b]/hz - plan['start']
+        signature = roll.signature(plan, times, boxes)
+        review.require(not any(np.allclose(signature, old[2], atol=1e-6, rtol=0) for old in variants),
                        'Duplicate trajectory in requested window')
         checks = plan.get('checks', [])
         protections.add(json.dumps([plan['start'], checks], sort_keys=True))
         if not checks:
             print('Warning: unmarked plan. Review composition and coverage manually.')
         variants.append((boxes, dict(plan=str(path.resolve()), sha256=digest(raw),
-                                     checks=len(checks))))
+                                     checks=len(checks)), signature, roll.degrees(plan, times)))
     if len(protections) > 1:
         print('Warning: plans differ in origin or checks. Verify shared protection manually.')
     random.SystemRandom().shuffle(variants)
@@ -149,10 +154,10 @@ def compare(src, dest, plans, window, reference=False):
                     str(audio)], check=True)
         mapping = {}
         baseline = None
-        for label, (boxes, info) in zip(string.ascii_uppercase, variants):
+        for label, (boxes, info, _, angles) in zip(string.ascii_uppercase, variants):
             mapping[label] = info
             video, movie = root / f'{label}.mp4', public / f'{label}.mp4'
-            encode(src, video, v, sar, ticks, boxes, options)
+            encode(src, video, v, sar, ticks, boxes, options, angles)
             sp.run(FF + ['-i', str(video), '-i', str(audio), '-map', '0:v:0', '-map', '1:a:0',
                         '-map_metadata', '-1', '-c', 'copy', '-aspect', f'{dar.numerator}:{dar.denominator}',
                         '-video_track_timescale', str(hz), '-movie_timescale', str(movie_hz),
@@ -178,7 +183,7 @@ def compare(src, dest, plans, window, reference=False):
                       same_origin_and_checks=len(protections) == 1,
                       playback_review='pending', mapping=mapping)
         (private / '核对.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-        header = '代号,观看者,播放条件与倍速,听到原声,第一眼跟谁,发力与制动,何时交给谁,两翼与手脚,画边与舒适度,保留或否决及理由'
+        header = '代号,观看者,播放条件与倍速,听到原声,第一眼跟谁,发力与制动,何时交给谁,主体手脚与关键动作,画边与舒适度,保留或否决及理由'
         (public / '复审.csv').write_text(header + '\n' + ''.join(k + ','*9 + '\n' for k in mapping),
                                         encoding='utf-8-sig')
         private.rename(dest / private.name)
